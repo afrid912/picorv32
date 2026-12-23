@@ -1,0 +1,67 @@
+# RTL check: filelist -> lint (Verilator) -> generic synthesis + QoR vs baseline (Yosys).
+# The checks themselves are in ci/; settings in ci/ci_control.cfg. This file only says
+# WHEN to run, WHERE, and in which ORDER.
+name: RTL check
+
+on:
+  pull_request:
+    paths: &rtl_paths                 # "&rtl_paths" names this list so push can reuse it
+      - '**/*.v'
+      - '**/*.sv'
+      - '**/*.vh'
+      - '**/*.svh'
+      - '**/*.f'
+      - 'ci/**'
+      - '.github/workflows/rtl-check.yml'
+  push:
+    branches: [main]
+    paths: *rtl_paths                 # same list as above
+  workflow_dispatch:                  # "Run workflow" button in the Actions tab
+  workflow_call:                      # lets nightly.yml reuse this workflow
+
+permissions:
+  contents: read                      # read-only: the job cannot change the repo
+
+concurrency:                          # a newer push to the same PR cancels the older run
+  group: rtl-check-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rtl:
+    name: RTL checks
+    # GitHub's machine by default. Our own server only if the repo variable USE_SELF_HOSTED
+    # is 'true' AND the repo is private (never run our servers for a public repo).
+    runs-on: ${{ (vars.USE_SELF_HOSTED == 'true' && github.event.repository.private) && 'self-hosted' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install open-source EDA tools (Yosys, Verilator)
+        # On our own server this step is replaced by the tools already installed there.
+        uses: YosysHQ/setup-oss-cad-suite@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Filelist check
+        run: ci/run_check.sh filelist
+
+      - name: Lint (Verilator)
+        if: ${{ !cancelled() }}       # run even if an earlier check failed, to see every problem
+        run: ci/run_check.sh lint
+
+      - name: Generic synthesis + QoR (Yosys)
+        if: ${{ !cancelled() }}
+        run: ci/run_check.sh synth
+
+      - name: Results table on the run page
+        if: always()
+        run: cat ci_out/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Keep logs and JSON results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl-check-results
+          path: ci_out/
+          retention-days: 14

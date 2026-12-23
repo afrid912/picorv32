@@ -1,0 +1,17 @@
+# Nightly: run every check, even when nobody changed anything (catches tool/version drift).
+# Reuses the two workflows above instead of copying their steps.
+name: Nightly regression
+
+on:
+  schedule:
+    - cron: '30 20 * * *'             # 20:30 UTC = 02:00 IST, every day (runs on the default branch)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rtl:
+    uses: ./.github/workflows/rtl-check.yml
+  sdc:
+    uses: ./.github/workflows/sdc-check.yml

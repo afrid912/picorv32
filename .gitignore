@@ -35,3 +35,7 @@
 /synth.log
 /synth.v
 .*.swp
+
+# hardware CI results
+/ci_out/
+__pycache__/

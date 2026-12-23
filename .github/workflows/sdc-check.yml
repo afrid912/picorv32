@@ -1,0 +1,65 @@
+# SDC check: syntax (tclsh) -> team rules -> SDC vs design ports (Yosys elaboration).
+# The checks themselves are in ci/; settings in ci/ci_control.cfg.
+name: SDC check
+
+on:
+  pull_request:
+    paths: &sdc_paths
+      - '**/*.sdc'
+      - 'ci/**'
+      - '.github/workflows/sdc-check.yml'
+  push:
+    branches: [main]
+    paths: *sdc_paths
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdc-check-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sdc:
+    name: SDC checks
+    runs-on: ${{ (vars.USE_SELF_HOSTED == 'true' && github.event.repository.private) && 'self-hosted' || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install Tcl
+        run: command -v tclsh || (sudo apt-get update -q && sudo apt-get install -y -q tcl)
+
+      # Levels 1-2: no EDA tool needed
+      - name: SDC syntax (tclsh with stub SDC commands)
+        run: ci/run_check.sh sdc-syntax
+
+      - name: SDC team rules (units, clocks, IO delays)
+        if: ${{ !cancelled() }}
+        run: ci/run_check.sh sdc-rules
+
+      # Level 3: needs the design
+      - name: Install open-source EDA tools (Yosys)
+        if: ${{ !cancelled() }}
+        uses: YosysHQ/setup-oss-cad-suite@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: SDC objects vs design ports
+        if: ${{ !cancelled() }}
+        run: ci/run_check.sh sdc-ports
+
+      - name: Results table on the run page
+        if: always()
+        run: cat ci_out/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Keep logs and JSON results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdc-check-results
+          path: ci_out/
+          retention-days: 14
